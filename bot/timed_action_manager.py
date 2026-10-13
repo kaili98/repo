@@ -58,7 +58,7 @@ class TimedActionManager:
         return any(a.is_ready() for a in self.actions)
 
     def _focus_game(self):
-        if self.inp.method == "postmessage":
+        if self.inp.method in ("postmessage", "cdp"):
             return
         hwnd = self.inp.hwnd
         if not hwnd:

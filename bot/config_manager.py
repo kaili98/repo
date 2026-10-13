@@ -4,7 +4,8 @@ import sys
 from typing import List, Optional
 
 DEFAULT_CONFIG = {
-    "background_mode": False,
+    "capture_mode": "normal",  # "normal" (SendInput), "background" (PostMessage), or "browser" (Chrome DevTools Protocol)
+    "cdp_port": 9222,  # Chrome --remote-debugging-port, used by "browser" capture mode
     "attack_key": "f10",
     "attack_interval": 0.15,
     "attack_mode": "hold",  # "hold" (key stays down) or "tap" (a short press each interval)

@@ -44,13 +44,25 @@ class MainTab(ttk.Frame):
         tk.Button(controls_frame, text="Recalibrate Position (F6)", width=20, command=self._calibrate).pack(padx=5, pady=2)
         tk.Button(controls_frame, text="Screenshot Char Region", width=20, command=self._show_preview).pack(padx=5, pady=(2, 5))
 
-        self._mode_var = tk.StringVar(value="background" if data.get("background_mode") else "normal")
+        self._mode_var = tk.StringVar(value=data.get("capture_mode", "normal"))
         mode_frame = tk.Frame(controls_frame)
         mode_frame.pack(pady=(0, 5))
         tk.Radiobutton(mode_frame, text="Normal", variable=self._mode_var, value="normal",
                         command=self._on_mode_change).pack(side="left")
         tk.Radiobutton(mode_frame, text="Background", variable=self._mode_var, value="background",
                         command=self._on_mode_change).pack(side="left")
+        tk.Radiobutton(mode_frame, text="Browser", variable=self._mode_var, value="browser",
+                        command=self._on_mode_change).pack(side="left")
+
+        cdp_row = tk.Frame(controls_frame)
+        cdp_row.pack(pady=(0, 5))
+        tk.Label(cdp_row, text="Browser mode CDP port:").pack(side="left", padx=(0, 3))
+        self._cdp_port = tk.Entry(cdp_row, width=6)
+        self._cdp_port.insert(0, str(data.get("cdp_port", 9222)))
+        self._cdp_port.pack(side="left")
+        self._cdp_port.bind("<FocusOut>", lambda e: self._save_int("cdp_port", self._cdp_port.get()))
+        tk.Label(cdp_row, text="(Chrome must be launched with --remote-debugging-port=<port>)",
+                 fg="gray").pack(side="left", padx=(5, 0))
 
         self._gm_alarm_var = tk.BooleanVar(value=data.get("gm_alarm_enabled", True))
         tk.Checkbutton(controls_frame, text="GM / Anti-Bot Alarm (kin.png)", variable=self._gm_alarm_var,
@@ -270,8 +282,7 @@ class MainTab(ttk.Frame):
         win.after(300, lambda: self._preview_refresh(win))
 
     def _on_mode_change(self):
-        bg = self._mode_var.get() == "background"
-        self.config.set("background_mode", bg)
+        self.config.set("capture_mode", self._mode_var.get())
         self.config.save()
 
     def _on_attack_mode_change(self):

@@ -5,3 +5,4 @@ numpy
 keyboard
 opencv-python
 pyinstaller
+websocket-client

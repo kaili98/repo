@@ -146,7 +146,9 @@ class BotEngine:
         r.aux_key = cfg["aux_move_key"]
         r.hold_aux = cfg["hold_aux_key"]
 
-        self.inp.method = "postmessage" if cfg["background_mode"] else cfg["input_method"]
+        capture_mode = cfg.get("capture_mode", "normal")
+        self.inp.method = {"background": "postmessage", "browser": "cdp"}.get(capture_mode, cfg["input_method"])
+        self.inp.cdp_port = cfg.get("cdp_port", 9222)
         if self.window.get_target():
             self.inp.hwnd = self.window.get_target()
 
@@ -230,7 +232,7 @@ class BotEngine:
 
     def idle_countdown(self) -> Optional[float]:
         """Seconds until the next idle move fires, or None if disabled."""
-        if not self.config.data.get("idle_move_enabled") or self.config.data.get("background_mode"):
+        if not self.config.data.get("idle_move_enabled") or self.config.data.get("capture_mode", "normal") != "normal":
             return None
         remaining = self.config.data["idle_move_every"] - (time.time() - self._idle_since)
         return max(0.0, remaining)
@@ -618,7 +620,7 @@ class BotEngine:
             # None of the 4 known anchors matched - could be an older/other
             # dialog type (e.g. the numbered "1st option".."8th option" list)
             # whose options don't all fit on screen without scrolling.
-            can_scroll = cfg.get("dialog_scroll_enabled", True) and self.inp.method != "postmessage"
+            can_scroll = cfg.get("dialog_scroll_enabled", True) and self.inp.method not in ("postmessage", "cdp")
             target = self._scroll_dialog_target(cfg) if can_scroll else None
             if target is not None:
                 self.inp.scroll_at(target[0], target[1], cfg.get("dialog_scroll_notches", 12))
@@ -796,7 +798,7 @@ class BotEngine:
                 self.status.facing = self.repositioner.current_facing
                 self.status.calib_x = self.repositioner.calib_x
 
-                if cfg["idle_move_enabled"] and not cfg["background_mode"]:
+                if cfg["idle_move_enabled"] and cfg.get("capture_mode", "normal") == "normal":
                     now = time.time()
                     if char_x is not None:
                         if self._idle_baseline_x is None or abs(char_x - self._idle_baseline_x) >= 1:
@@ -819,7 +821,7 @@ class BotEngine:
                         time.time() - self._last_double_jump >= self._double_jump_next_interval:
                     self.status.state = "Double Jump"
                     self._release_attack_key()
-                    if not cfg["background_mode"]:
+                    if cfg.get("capture_mode", "normal") == "normal":
                         self.timed._focus_game()
                     self.inp.key_press("space", 0.05)
                     time.sleep(0.15)
@@ -835,7 +837,7 @@ class BotEngine:
                     self.timed.check_and_execute()
                     continue
 
-                if not cfg["background_mode"]:
+                if cfg.get("capture_mode", "normal") == "normal":
                     direction = self.repositioner.check_direction()
                     if direction and not self.repositioner.is_repositioning:
                         self.status.state = f"Repositioning {direction}"
@@ -844,7 +846,7 @@ class BotEngine:
                         continue
 
                 if time.time() - self._last_attack >= cfg["attack_interval"]:
-                    if not cfg["background_mode"]:
+                    if cfg.get("capture_mode", "normal") == "normal":
                         self.timed._focus_game()
                     attack_key = cfg["attack_key"]
                     if cfg.get("attack_mode", "hold") == "tap":

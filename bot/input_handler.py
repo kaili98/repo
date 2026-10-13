@@ -4,6 +4,8 @@ import time
 from typing import Optional
 import win32api
 import win32con
+import win32gui
+from bot.cdp_input import CDPInputClient
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -135,11 +137,35 @@ class InputHandler:
     def __init__(self):
         self.method = "sendinput"
         self.hwnd: Optional[int] = None
+        self.cdp_port = 9222
+        self._cdp_client: Optional[CDPInputClient] = None
 
     def _scan(self, key: str):
         return SCAN_MAP.get(key.lower().strip())
 
+    def _cdp(self) -> CDPInputClient:
+        if self._cdp_client is None or self._cdp_client.port != self.cdp_port:
+            if self._cdp_client is not None:
+                self._cdp_client.close()
+            self._cdp_client = CDPInputClient(self.cdp_port)
+        return self._cdp_client
+
+    def _cdp_title_hint(self) -> str:
+        if not self.hwnd:
+            return ""
+        try:
+            return win32gui.GetWindowText(self.hwnd)
+        except Exception:
+            return ""
+
     def key_press(self, key: str, hold: float = 0.05):
+        if self.method == "cdp":
+            hint = self._cdp_title_hint()
+            self._cdp().key_event(key, False, hint)
+            time.sleep(hold)
+            self._cdp().key_event(key, True, hint)
+            return
+
         entry = self._scan(key)
         if entry is None:
             return
@@ -156,6 +182,10 @@ class InputHandler:
         _send(scan, ext, True)
 
     def key_down(self, key: str):
+        if self.method == "cdp":
+            self._cdp().key_event(key, False, self._cdp_title_hint())
+            return
+
         entry = self._scan(key)
         if entry is None:
             return
@@ -168,6 +198,10 @@ class InputHandler:
         _send(scan, ext, False)
 
     def key_up(self, key: str):
+        if self.method == "cdp":
+            self._cdp().key_event(key, True, self._cdp_title_hint())
+            return
+
         entry = self._scan(key)
         if entry is None:
             return
@@ -188,7 +222,7 @@ class InputHandler:
 
     def click_at(self, x: int, y: int):
         """Move the cursor to (x, y) and perform a single left click there."""
-        if self.method == "postmessage":
+        if self.method in ("postmessage", "cdp"):
             return
         self.move_mouse(x, y)
         time.sleep(0.05)
@@ -199,7 +233,7 @@ class InputHandler:
     def scroll_at(self, x: int, y: int, notches: int = 3):
         """Move the cursor to (x, y), left-click once (so the list under it has
         focus), then scroll the wheel down by `notches` clicks."""
-        if self.method == "postmessage":
+        if self.method in ("postmessage", "cdp"):
             return
         self.click_at(x, y)
         time.sleep(0.1)
