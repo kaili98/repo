@@ -18,9 +18,13 @@ class CharDetector:
     it on every channel count as the character. Falls back to the R/G/B
     threshold rule if the image is missing."""
 
-    def __init__(self, wm: WindowManager, template_path: str = "char-jinbu.png", tolerance: int = 30):
+    RING_BGR = np.array([0, 255, 255], dtype=np.int32)
+
+    def __init__(self, wm: WindowManager, template_path: str = "char-jinbu.png", tolerance: int = 30,
+                 min_ring: int = 6):
         self.wm = wm
         self.tolerance = tolerance
+        self.min_ring = min_ring
         self.ref_bgr = None
         path = _resource_path(template_path)
         if os.path.exists(path):
@@ -44,7 +48,14 @@ class CharDetector:
     def _mask(self, img: np.ndarray) -> np.ndarray:
         bgr = img[:, :, :3].astype(np.int32)
         if self.ref_bgr is not None:
-            return (np.abs(bgr - self.ref_bgr) <= self.tolerance).all(axis=2)
+            # char-jinbu.png is only the marker's light centre; the minimap
+            # header icon has plenty of that colour too. The real marker's
+            # centre is ringed by pure yellow (~10 of a 5x5 window), the
+            # icon's pixels by at most ~3, so require that ring.
+            core = (np.abs(bgr - self.ref_bgr) <= self.tolerance).all(axis=2)
+            ring = (np.abs(bgr - self.RING_BGR) <= self.tolerance).all(axis=2)
+            support = cv2.boxFilter(ring.astype(np.float32), -1, (5, 5), normalize=False)
+            return core & (support >= self.min_ring)
         b, g, r = bgr[:, :, 0], bgr[:, :, 1], bgr[:, :, 2]
         return (r > self.r_min) & (g > self.g_min) & (b < self.b_max)
 
