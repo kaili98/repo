@@ -192,25 +192,6 @@ class MainTab(ttk.Frame):
         self._dj_interval.bind("<FocusOut>", lambda e: self._save_float("double_jump_interval", self._dj_interval.get()))
         tk.Label(dj_row, text="s").pack(side="left", padx=(2, 0))
 
-        # ---- Player Detection ----
-        player_frame = tk.LabelFrame(self, text="Player Detection")
-        player_frame.pack(fill="x", padx=5, pady=5)
-        self._player_detect_var = tk.BooleanVar(value=data.get("player_detect_enabled", False))
-        tk.Checkbutton(player_frame, text="Detect other players on minimap", variable=self._player_detect_var,
-                        command=lambda: self._save_bool("player_detect_enabled", self._player_detect_var.get())
-                        ).pack(pady=(5, 0))
-        tk.Label(player_frame, text="When enabled, bot checks for other players.", fg="gray").pack(pady=(0, 5))
-
-        # ---- Map Change Detection ----
-        map_frame = tk.LabelFrame(self, text="Map Change Detection")
-        map_frame.pack(fill="x", padx=5, pady=5)
-        self._map_change_var = tk.BooleanVar(value=data.get("map_change_detect_enabled", True))
-        tk.Checkbutton(map_frame, text="Stop the bot if the map changes", variable=self._map_change_var,
-                        command=lambda: self._save_bool("map_change_detect_enabled", self._map_change_var.get())
-                        ).pack(pady=(5, 0))
-        tk.Label(map_frame, text="Snapshots the minimap's map name on start; stops the bot if it ever differs.",
-                 fg="gray").pack(pady=(0, 5))
-
         self._refresh_windows()
 
     # ---- Window targeting ----
