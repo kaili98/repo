@@ -131,7 +131,7 @@ class MainTab(ttk.Frame):
         self._patrol_right = self._patrol_x_entry(patrol_row, "Right X:", "patrol_right_x")
 
         patrol_keys_row = tk.Frame(macro_frame)
-        patrol_keys_row.pack(fill="x", padx=5, pady=(0, 5))
+        patrol_keys_row.pack(fill="x", padx=5)
         tk.Label(patrol_keys_row, text="Keys:").pack(side="left", padx=(0, 3))
         self._patrol_keys = tk.Entry(patrol_keys_row, width=18)
         self._patrol_keys.insert(0, str(data.get("patrol_keys", "space,a,c")))
@@ -143,6 +143,8 @@ class MainTab(ttk.Frame):
         self._patrol_delay.pack(side="left")
         self._patrol_delay.bind("<FocusOut>", lambda e: self._save_float("patrol_key_delay", self._patrol_delay.get()))
         tk.Label(patrol_keys_row, text="s between keys", fg="gray").pack(side="left", padx=(2, 0))
+        tk.Label(macro_frame, text="Longer wait after one key: add :seconds, e.g. space,a,c:0.8",
+                 fg="gray").pack(anchor="w", padx=5, pady=(0, 5))
 
         # ---- Repositioning ----
         repo_frame = tk.LabelFrame(self, text="Repositioning")

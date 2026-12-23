@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from bot.input_handler import InputHandler
 
 
@@ -16,7 +16,7 @@ class PatrolRunner:
         self.inp = inp
         self.left_x: Optional[int] = None
         self.right_x: Optional[int] = None
-        self.keys: List[str] = []
+        self.keys: List[Tuple[str, Optional[float]]] = []  # (key, delay after it or None for key_delay)
         self.key_delay = 0.2
         self.left_key = "left"
         self.right_key = "right"
@@ -24,8 +24,22 @@ class PatrolRunner:
         self._i = 0
 
     @staticmethod
-    def parse_keys(text: str) -> List[str]:
-        return [k.strip().lower() for k in text.split(",") if k.strip()]
+    def parse_keys(text: str) -> List[Tuple[str, Optional[float]]]:
+        """"space,a,c:0.8" -> [("space", None), ("a", None), ("c", 0.8)]. A
+        ":seconds" suffix sets the wait after that key, e.g. so a skill's
+        animation can finish before the next key (keys sent mid-animation are
+        dropped by the game)."""
+        keys = []
+        for part in text.split(","):
+            part = part.strip().lower()
+            if not part:
+                continue
+            key, _, delay = part.partition(":")
+            try:
+                keys.append((key.strip(), float(delay) if delay.strip() else None))
+            except ValueError:
+                keys.append((key.strip(), None))
+        return keys
 
     def ready(self) -> bool:
         return bool(self.keys) and self.left_x is not None and self.right_x is not None \
@@ -62,6 +76,7 @@ class PatrolRunner:
                 self.held = want
         # char_x None (marker not found this frame): keep whatever is held.
 
-        self.inp.key_press(self.keys[self._i % len(self.keys)], 0.05)
+        key, delay = self.keys[self._i % len(self.keys)]
+        self.inp.key_press(key, 0.05)
         self._i = (self._i + 1) % len(self.keys)
-        return self.key_delay
+        return self.key_delay if delay is None else delay
