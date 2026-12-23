@@ -103,11 +103,20 @@ class MainTab(ttk.Frame):
         # ---- Keyboard Macro ----
         macro_frame = tk.LabelFrame(self, text="Keyboard Macro")
         macro_frame.pack(fill="x", padx=5, pady=5)
-        self._macro_var = tk.BooleanVar(value=data.get("macro_enabled", False))
-        tk.Checkbutton(macro_frame, text="Play recorded macro in a loop (replaces attack / reposition)",
-                        variable=self._macro_var,
-                        command=lambda: self._save_bool("macro_enabled", self._macro_var.get())
-                        ).pack(anchor="w", padx=5, pady=(5, 2))
+        if data.get("patrol_enabled"):
+            mode = "patrol"
+        elif data.get("macro_enabled"):
+            mode = "record"
+        else:
+            mode = "off"
+        self._macro_mode_var = tk.StringVar(value=mode)
+        mode_row = tk.Frame(macro_frame)
+        mode_row.pack(anchor="w", padx=5, pady=(5, 0))
+        for text, value in (("Off", "off"), ("Recorded loop", "record"), ("Patrol", "patrol")):
+            tk.Radiobutton(mode_row, text=text, variable=self._macro_mode_var, value=value,
+                           command=self._on_macro_mode_change).pack(side="left")
+        tk.Label(macro_frame, text="Recorded loop / Patrol replace the main attack and repositioning.",
+                 fg="gray").pack(anchor="w", padx=5)
         macro_row = tk.Frame(macro_frame)
         macro_row.pack(fill="x", padx=5, pady=(0, 5))
         self._btn_record = tk.Button(macro_row, text="Record (F7)", width=18, command=self.toggle_record)
@@ -115,6 +124,25 @@ class MainTab(ttk.Frame):
         self._lbl_macro = tk.Label(macro_row, text="", fg="gray", anchor="w")
         self._lbl_macro.pack(side="left", padx=(10, 0))
         self._update_macro_label()
+
+        patrol_row = tk.Frame(macro_frame)
+        patrol_row.pack(fill="x", padx=5, pady=(0, 2))
+        self._patrol_left = self._patrol_x_entry(patrol_row, "Patrol Left X:", "patrol_left_x")
+        self._patrol_right = self._patrol_x_entry(patrol_row, "Right X:", "patrol_right_x")
+
+        patrol_keys_row = tk.Frame(macro_frame)
+        patrol_keys_row.pack(fill="x", padx=5, pady=(0, 5))
+        tk.Label(patrol_keys_row, text="Keys:").pack(side="left", padx=(0, 3))
+        self._patrol_keys = tk.Entry(patrol_keys_row, width=18)
+        self._patrol_keys.insert(0, str(data.get("patrol_keys", "space,a,c")))
+        self._patrol_keys.pack(side="left", padx=(0, 10))
+        self._patrol_keys.bind("<FocusOut>", lambda e: self._save_field("patrol_keys", self._patrol_keys.get()))
+        tk.Label(patrol_keys_row, text="Delay:").pack(side="left", padx=(0, 3))
+        self._patrol_delay = tk.Entry(patrol_keys_row, width=5)
+        self._patrol_delay.insert(0, str(data.get("patrol_key_delay", 0.2)))
+        self._patrol_delay.pack(side="left")
+        self._patrol_delay.bind("<FocusOut>", lambda e: self._save_float("patrol_key_delay", self._patrol_delay.get()))
+        tk.Label(patrol_keys_row, text="s between keys", fg="gray").pack(side="left", padx=(2, 0))
 
         # ---- Repositioning ----
         repo_frame = tk.LabelFrame(self, text="Repositioning")
@@ -306,6 +334,44 @@ class MainTab(ttk.Frame):
         rec.start()
         self._btn_record.config(text="Stop Recording (F7)")
         self._lbl_macro.config(text="Recording... press F7 to stop", fg="red")
+
+    def _patrol_x_entry(self, parent, label: str, key: str) -> tk.Entry:
+        tk.Label(parent, text=label).pack(side="left", padx=(0, 3))
+        e = tk.Entry(parent, width=5)
+        value = self.config.data.get(key)
+        e.insert(0, "" if value is None else str(value))
+        e.pack(side="left")
+        e.bind("<FocusOut>", lambda ev: self._save_optional_int(key, e.get()))
+        tk.Button(parent, text="Set", command=lambda: self._set_patrol_x(key, e)).pack(side="left", padx=(2, 12))
+        return e
+
+    def _set_patrol_x(self, key: str, entry: tk.Entry):
+        """Use the character's current minimap X for this bound."""
+        x = self.engine.detector.detect_char_x()
+        if x is None:
+            messagebox.showwarning("Patrol", "Character not found on the minimap - is the game window selected?")
+            return
+        entry.delete(0, "end")
+        entry.insert(0, str(x))
+        self._save_optional_int(key, str(x))
+
+    def _save_optional_int(self, key: str, value: str):
+        value = value.strip()
+        if not value:
+            self.config.set(key, None)
+            self.config.save()
+            return
+        self._save_int(key, value)
+
+    def _on_macro_mode_change(self):
+        mode = self._macro_mode_var.get()
+        self.config.set("macro_enabled", mode == "record")
+        self.config.set("patrol_enabled", mode == "patrol")
+        self.config.save()
+        if mode == "patrol":
+            left, right = self.config.data.get("patrol_left_x"), self.config.data.get("patrol_right_x")
+            if left is None or right is None or left >= right:
+                messagebox.showinfo("Patrol", "Set Patrol Left X and Right X (Left must be smaller than Right).")
 
     def _update_macro_label(self):
         events = self.config.data.get("macro_events", [])

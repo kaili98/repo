@@ -22,6 +22,7 @@ from bot.alarm import Alarm
 from bot.telegram_notifier import TelegramNotifier
 from bot.lie_detector import LieDetectorFlow
 from bot.macro import MacroPlayer, MacroRecorder
+from bot.patrol import PatrolRunner
 
 GM_CHECK_INTERVAL = 0.5          # cadence while nothing is detected - kept fast so a fresh
                                   # LD dialog gets caught quickly from a cold (idle) state
@@ -87,6 +88,7 @@ class BotEngine:
         self.timed = TimedActionManager(self.inp)
         self.macro = MacroPlayer(self.inp)
         self.recorder = MacroRecorder()
+        self.patrol = PatrolRunner(self.inp)
         self.gm = GMDetector(self.window)
         self.player_detector = PlayerDetector(self.window)
         self.map_detector = MapChangeDetector(self.window)
@@ -160,6 +162,14 @@ class BotEngine:
         if not self.status.running:
             self.macro.load(cfg.get("macro_events", []), cfg.get("macro_duration", 0.0))
 
+        p = self.patrol
+        p.left_x = cfg.get("patrol_left_x")
+        p.right_x = cfg.get("patrol_right_x")
+        p.keys = PatrolRunner.parse_keys(cfg.get("patrol_keys", ""))
+        p.key_delay = cfg.get("patrol_key_delay", 0.2)
+        p.left_key = cfg["facing_l_key"]
+        p.right_key = cfg["facing_r_key"]
+
         self.alarm.volume = cfg.get("alarm_volume", 100) / 100.0
         self.player_alarm.volume = cfg.get("alarm_volume", 100) / 100.0
 
@@ -183,6 +193,7 @@ class BotEngine:
         self._idle_since = time.time()
         self._last_double_jump = time.time()
         self._double_jump_next_interval = self._roll_double_jump_interval()
+        self.patrol.reset()
         self.map_detector.reset()
         self._map_change_streak = 0
 
@@ -242,6 +253,8 @@ class BotEngine:
         if not cfg.get("idle_move_enabled") or cfg.get("capture_mode", "normal") != "normal":
             return None
         if cfg.get("macro_enabled") and self.macro.has_macro():
+            return None
+        if cfg.get("patrol_enabled") and self.patrol.ready():
             return None
         remaining = self.config.data["idle_move_every"] - (time.time() - self._idle_since)
         return max(0.0, remaining)
@@ -808,6 +821,20 @@ class BotEngine:
                 self.status.char_x = char_x
                 self.status.facing = self.repositioner.current_facing
                 self.status.calib_x = self.repositioner.calib_x
+
+                if cfg.get("patrol_enabled") and self.patrol.ready():
+                    # Position-based macro: like the recorded one below it
+                    # replaces attack/reposition/idle move/double jump, and
+                    # buffs still interrupt it.
+                    if self.timed.any_ready():
+                        self.status.state = "Buffing"
+                        self.timed.check_and_execute()
+                        continue
+                    if cfg.get("capture_mode", "normal") == "normal":
+                        self.timed._focus_game()
+                    self.status.state = "Patrolling"
+                    time.sleep(self.patrol.step(char_x, time.time()))
+                    continue
 
                 if cfg.get("macro_enabled") and self.macro.has_macro():
                     # The recorded macro replaces attacking, repositioning,

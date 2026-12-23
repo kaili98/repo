@@ -45,6 +45,11 @@ DEFAULT_CONFIG = {
     "macro_enabled": False,
     "macro_events": [],  # recorded [t, key, is_down] events, see bot/macro.py
     "macro_duration": 0.0,
+    "patrol_enabled": False,  # position-based macro, see bot/patrol.py
+    "patrol_left_x": None,
+    "patrol_right_x": None,
+    "patrol_keys": "space,a,c",
+    "patrol_key_delay": 0.2,
     "input_method": "sendinput",
     "check_interval": 0.5,
     "gm_alarm_enabled": True,
