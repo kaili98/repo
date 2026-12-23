@@ -15,13 +15,15 @@ def _resource_path(filename: str) -> str:
 class GMDetector:
     """Scans the full game window for any of several nameplate templates (the
     anti-bot check icon varies between kin.png, kuro.png, viptaxi.png,
-    humancheck.png, human-check-black.png, anti.png, etc) via template matching."""
+    humancheck.png, human-check-black.png, anti.png, etc) via template matching.
+    bot-check-anchor.png is the "BOT CHECK:" text of the blue banner shown for
+    the "hit the special reactor within 90 seconds" check."""
 
     def __init__(self, wm: WindowManager,
                  template_paths: Sequence[str] = (
                      "kin.png", "kuro.png", "viptaxi.png", "humancheck.png",
                      "human-check-black.png", "anti.png", "apple-count-anchor.png",
-                     "ld-timer.jpg",
+                     "ld-timer.jpg", "bot-check-anchor.png",
                  ),
                  threshold: float = 0.85):
         self.wm = wm
