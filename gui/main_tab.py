@@ -100,6 +100,22 @@ class MainTab(ttk.Frame):
         tk.Radiobutton(attack_frame, text="Tap", variable=self._atk_mode_var, value="tap",
                         command=self._on_attack_mode_change).pack(side="left", padx=2, pady=5)
 
+        # ---- Keyboard Macro ----
+        macro_frame = tk.LabelFrame(self, text="Keyboard Macro")
+        macro_frame.pack(fill="x", padx=5, pady=5)
+        self._macro_var = tk.BooleanVar(value=data.get("macro_enabled", False))
+        tk.Checkbutton(macro_frame, text="Play recorded macro in a loop (replaces attack / reposition)",
+                        variable=self._macro_var,
+                        command=lambda: self._save_bool("macro_enabled", self._macro_var.get())
+                        ).pack(anchor="w", padx=5, pady=(5, 2))
+        macro_row = tk.Frame(macro_frame)
+        macro_row.pack(fill="x", padx=5, pady=(0, 5))
+        self._btn_record = tk.Button(macro_row, text="Record (F7)", width=18, command=self.toggle_record)
+        self._btn_record.pack(side="left")
+        self._lbl_macro = tk.Label(macro_row, text="", fg="gray", anchor="w")
+        self._lbl_macro.pack(side="left", padx=(10, 0))
+        self._update_macro_label()
+
         # ---- Repositioning ----
         repo_frame = tk.LabelFrame(self, text="Repositioning")
         repo_frame.pack(fill="x", padx=5, pady=5)
@@ -280,6 +296,47 @@ class MainTab(ttk.Frame):
             self._preview_info_lbl.config(text="Capture failed — is the game window selected?")
 
         win.after(300, lambda: self._preview_refresh(win))
+
+    def toggle_record(self, from_hotkey: bool = False):
+        rec = self.engine.recorder
+        if rec.recording:
+            rec.stop()
+            self._btn_record.config(text="Record (F7)")
+            if rec.events:
+                self.config.set("macro_events", rec.events)
+                self.config.set("macro_duration", round(rec.duration, 3))
+                self.config.save()
+                self.engine.macro.load(rec.events, rec.duration)
+            self._update_macro_label()
+            return
+
+        if self.engine.status.running:
+            # F7 may also be a game key (or a Timed Action's key) - never pop
+            # a dialog over the game for that, only for a button click.
+            if from_hotkey:
+                return
+            messagebox.showwarning("Record", "Stop the bot before recording - its own key presses would be recorded too.")
+            return
+        if not rec.available():
+            if from_hotkey:
+                return
+            messagebox.showwarning("Record", "Recording needs the 'keyboard' package (try running as Administrator).")
+            return
+        rec.start()
+        self._btn_record.config(text="Stop Recording (F7)")
+        self._lbl_macro.config(text="Recording... press F7 to stop", fg="red")
+
+    def _update_macro_label(self):
+        events = self.config.data.get("macro_events", [])
+        if not events:
+            self._lbl_macro.config(text="Nothing recorded", fg="gray")
+            return
+        keys = [k for _, k, down in events if down]
+        seq = ",".join(keys)
+        if len(seq) > 45:
+            seq = seq[:45] + "..."
+        duration = self.config.data.get("macro_duration", 0.0)
+        self._lbl_macro.config(text=f"{len(keys)} keys, {duration:.1f}s loop: {seq}", fg="gray")
 
     def _on_mode_change(self):
         self.config.set("capture_mode", self._mode_var.get())

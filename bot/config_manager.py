@@ -42,6 +42,9 @@ DEFAULT_CONFIG = {
     "dialog_scroll_notches": 12,
     "dialog_scroll_delay": 2.0,
     "timed_actions": [],
+    "macro_enabled": False,
+    "macro_events": [],  # recorded [t, key, is_down] events, see bot/macro.py
+    "macro_duration": 0.0,
     "input_method": "sendinput",
     "check_interval": 0.5,
     "gm_alarm_enabled": True,

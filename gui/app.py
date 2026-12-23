@@ -75,6 +75,19 @@ class App:
         else:
             self._hotkey_error = "The 'keyboard' package is not installed."
 
+        # Registered separately from F9/F6 so a failure here can't take those
+        # down with it. Falls back to a window-only binding (never both, or one
+        # press would toggle recording on and straight back off).
+        self._record_hotkey_ok = False
+        if _HAS_KEYBOARD:
+            try:
+                _keyboard.add_hotkey("f7", lambda: self.root.after(0, self.main_tab.toggle_record, True))
+                self._record_hotkey_ok = True
+            except Exception:
+                pass
+        if not self._record_hotkey_ok:
+            root.bind("<F7>", lambda e: self.main_tab.toggle_record(True))
+
         if not self._global_hotkey_ok:
             root.after(500, self._warn_no_global_hotkey)
 
@@ -87,6 +100,8 @@ class App:
         if self.engine.status.running:
             self.engine.stop()
             return
+        if self.engine.recorder.recording:
+            self.main_tab.toggle_record()
         self.engine.start()
 
     def _recalibrate_threadsafe(self):
@@ -111,10 +126,16 @@ class App:
 
     def _on_close(self):
         self.engine.stop()
+        self.engine.recorder.stop()
         if _HAS_KEYBOARD and self._global_hotkey_ok:
             try:
                 _keyboard.remove_hotkey("f9")
                 _keyboard.remove_hotkey("f6")
+            except Exception:
+                pass
+        if self._record_hotkey_ok:
+            try:
+                _keyboard.remove_hotkey("f7")
             except Exception:
                 pass
         self.root.destroy()

@@ -21,6 +21,7 @@ from bot.ring_line_puzzle import RingLinePuzzleSolver
 from bot.alarm import Alarm
 from bot.telegram_notifier import TelegramNotifier
 from bot.lie_detector import LieDetectorFlow
+from bot.macro import MacroPlayer, MacroRecorder
 
 GM_CHECK_INTERVAL = 0.5          # cadence while nothing is detected - kept fast so a fresh
                                   # LD dialog gets caught quickly from a cold (idle) state
@@ -84,6 +85,8 @@ class BotEngine:
         self.inp = InputHandler()
         self.repositioner = Repositioner(self.detector, self.inp)
         self.timed = TimedActionManager(self.inp)
+        self.macro = MacroPlayer(self.inp)
+        self.recorder = MacroRecorder()
         self.gm = GMDetector(self.window)
         self.player_detector = PlayerDetector(self.window)
         self.map_detector = MapChangeDetector(self.window)
@@ -153,6 +156,9 @@ class BotEngine:
             self.inp.hwnd = self.window.get_target()
 
         self.timed.actions = [TimedAction.from_dict(a) for a in cfg.get("timed_actions", [])]
+
+        if not self.status.running:
+            self.macro.load(cfg.get("macro_events", []), cfg.get("macro_duration", 0.0))
 
         self.alarm.volume = cfg.get("alarm_volume", 100) / 100.0
         self.player_alarm.volume = cfg.get("alarm_volume", 100) / 100.0
@@ -232,7 +238,10 @@ class BotEngine:
 
     def idle_countdown(self) -> Optional[float]:
         """Seconds until the next idle move fires, or None if disabled."""
-        if not self.config.data.get("idle_move_enabled") or self.config.data.get("capture_mode", "normal") != "normal":
+        cfg = self.config.data
+        if not cfg.get("idle_move_enabled") or cfg.get("capture_mode", "normal") != "normal":
+            return None
+        if cfg.get("macro_enabled") and self.macro.has_macro():
             return None
         remaining = self.config.data["idle_move_every"] - (time.time() - self._idle_since)
         return max(0.0, remaining)
@@ -780,6 +789,7 @@ class BotEngine:
                 if not self.window.is_valid():
                     self.status.state = "No window"
                     self._release_attack_key()
+                    self.macro.interrupt(time.time())
                     time.sleep(0.5)
                     continue
 
@@ -790,6 +800,7 @@ class BotEngine:
                     # resume out from under a reply you haven't finished sending yet.
                     self.status.state = "GM / ANTI-BOT CHECK - PAUSED"
                     self._release_attack_key()
+                    self.macro.interrupt(time.time())
                     time.sleep(0.2)
                     continue
 
@@ -797,6 +808,22 @@ class BotEngine:
                 self.status.char_x = char_x
                 self.status.facing = self.repositioner.current_facing
                 self.status.calib_x = self.repositioner.calib_x
+
+                if cfg.get("macro_enabled") and self.macro.has_macro():
+                    # The recorded macro replaces attacking, repositioning,
+                    # idle move and double jump entirely - it's the user's
+                    # own movement/attack routine. Buffs still interrupt it.
+                    if self.timed.any_ready():
+                        self.status.state = "Buffing"
+                        self.macro.interrupt(time.time())
+                        self.timed.check_and_execute()
+                        continue
+                    if cfg.get("capture_mode", "normal") == "normal":
+                        self.timed._focus_game()
+                    self.status.state = "Playing macro"
+                    wait = self.macro.step(time.time())
+                    time.sleep(min(max(wait, 0.0), tick))
+                    continue
 
                 if cfg["idle_move_enabled"] and cfg.get("capture_mode", "normal") == "normal":
                     now = time.time()
@@ -879,6 +906,7 @@ class BotEngine:
             self.status.state = f"Error: {e}"
         finally:
             self._release_attack_key()
+            self.macro.stop()
             self.alarm.stop()
             if not self.status.state.startswith("Error"):
                 self.status.state = "Stopped"
