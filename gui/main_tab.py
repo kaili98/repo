@@ -65,7 +65,7 @@ class MainTab(ttk.Frame):
                  fg="gray").pack(side="left", padx=(5, 0))
 
         self._gm_alarm_var = tk.BooleanVar(value=data.get("gm_alarm_enabled", True))
-        tk.Checkbutton(controls_frame, text="GM / Anti-Bot Alarm (kin.png)", variable=self._gm_alarm_var,
+        tk.Checkbutton(controls_frame, text="GM / Anti-Bot Alarm (BOT CHECK)", variable=self._gm_alarm_var,
                         command=lambda: self._save_bool("gm_alarm_enabled", self._gm_alarm_var.get())
                         ).pack(pady=(0, 5))
 

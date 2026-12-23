@@ -53,7 +53,7 @@ class SettingsTab(ttk.Frame):
                  command=self._on_alarm_volume_change).grid(row=0, column=1, padx=5, pady=3, sticky="w")
         tk.Button(alarm_frame, text="Test", command=self._test_alarm_sound).grid(row=1, column=0, columnspan=2, padx=5, pady=(0, 5))
 
-        telegram_frame = tk.LabelFrame(self, text="Telegram Alert (kin.png detected)")
+        telegram_frame = tk.LabelFrame(self, text="Telegram Alert (BOT CHECK detected)")
         telegram_frame.pack(fill="x", padx=5, pady=5)
 
         self._telegram_var = tk.BooleanVar(value=cfg.get("telegram_alert_enabled", True))
