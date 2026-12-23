@@ -19,6 +19,12 @@ class GMDetector:
     bot-check-anchor.png is the "BOT CHECK:" text of the blue banner shown for
     the "hit the special reactor within 90 seconds" check."""
 
+    # Templates matched on whiteness (min of B/G/R) instead of colour: white
+    # text whose banner background colour may change. A plain colour match
+    # drops below threshold on e.g. a red/orange banner; whiteness scores the
+    # same on any background that isn't itself near-white.
+    WHITENESS_TEMPLATES = {"bot-check-anchor.png"}
+
     def __init__(self, wm: WindowManager,
                  template_paths: Sequence[str] = (
                      "kin.png", "kuro.png", "viptaxi.png", "humancheck.png",
@@ -28,7 +34,7 @@ class GMDetector:
                  threshold: float = 0.85):
         self.wm = wm
         self.threshold = threshold
-        self.templates = []
+        self.templates = []  # (image, match_on_whiteness)
         self.last_frame = None
         self.last_match_screen_pos = None  # (x, y) absolute screen coords of the last match, top-left
 
@@ -37,7 +43,10 @@ class GMDetector:
             if os.path.exists(path):
                 img = cv2.imread(path, cv2.IMREAD_COLOR)
                 if img is not None:
-                    self.templates.append(img)
+                    if name in self.WHITENESS_TEMPLATES:
+                        self.templates.append((img.min(axis=2), True))
+                    else:
+                        self.templates.append((img, False))
 
     def check(self) -> bool:
         """Capture the full game client area and return True if any template is found."""
@@ -59,14 +68,21 @@ class GMDetector:
 
         self.last_frame = frame
         frame_bgr = np.ascontiguousarray(frame[:, :, :3])
+        frame_white = None
 
         best_val = -1.0
         best_loc = None
-        for template in self.templates:
+        for template, whiteness in self.templates:
             th, tw = template.shape[:2]
             if frame_bgr.shape[0] < th or frame_bgr.shape[1] < tw:
                 continue
-            result = cv2.matchTemplate(frame_bgr, template, cv2.TM_CCOEFF_NORMED)
+            if whiteness:
+                if frame_white is None:
+                    frame_white = np.ascontiguousarray(frame_bgr.min(axis=2))
+                haystack = frame_white
+            else:
+                haystack = frame_bgr
+            result = cv2.matchTemplate(haystack, template, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, max_loc = cv2.minMaxLoc(result)
             if max_val > best_val:
                 best_val = max_val
