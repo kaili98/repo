@@ -167,6 +167,7 @@ class BotEngine:
         p.right_x = cfg.get("patrol_right_x")
         p.keys = PatrolRunner.parse_keys(cfg.get("patrol_keys", ""))
         p.key_delay = cfg.get("patrol_key_delay", 0.2)
+        p.release()
         p.left_key = cfg["facing_l_key"]
         p.right_key = cfg["facing_r_key"]
 
@@ -803,6 +804,7 @@ class BotEngine:
                     self.status.state = "No window"
                     self._release_attack_key()
                     self.macro.interrupt(time.time())
+                    self.patrol.release()
                     time.sleep(0.5)
                     continue
 
@@ -814,6 +816,7 @@ class BotEngine:
                     self.status.state = "GM / ANTI-BOT CHECK - PAUSED"
                     self._release_attack_key()
                     self.macro.interrupt(time.time())
+                    self.patrol.release()
                     time.sleep(0.2)
                     continue
 
@@ -828,12 +831,15 @@ class BotEngine:
                     # buffs still interrupt it.
                     if self.timed.any_ready():
                         self.status.state = "Buffing"
+                        self.patrol.release()
                         self.timed.check_and_execute()
                         continue
                     if cfg.get("capture_mode", "normal") == "normal":
                         self.timed._focus_game()
-                    self.status.state = "Patrolling"
-                    time.sleep(self.patrol.step(char_x, time.time()))
+                    wait = self.patrol.step(char_x)
+                    held = f" (holding {self.patrol.held})" if self.patrol.held else ""
+                    self.status.state = f"Patrolling x={char_x}{held}"
+                    time.sleep(wait)
                     continue
 
                 if cfg.get("macro_enabled") and self.macro.has_macro():
@@ -934,6 +940,7 @@ class BotEngine:
         finally:
             self._release_attack_key()
             self.macro.stop()
+            self.patrol.release()
             self.alarm.stop()
             if not self.status.state.startswith("Error"):
                 self.status.state = "Stopped"
