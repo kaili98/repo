@@ -1,5 +1,6 @@
 import ctypes
 from ctypes import wintypes as wt
+import threading
 import time
 from typing import Optional
 import win32api
@@ -133,12 +134,30 @@ def _make_lparam(scan: int, extended: bool, key_up: bool) -> int:
         lparam |= 0xC0000000
     return lparam
 
+# Background (PostMessage) arrow keys: games differ in which form of the
+# arrow message they accept while not focused, so the form is selectable.
+ARROW_KEYS = {"left": (0x25, 0x64, 75), "up": (0x26, 0x68, 72),
+              "right": (0x27, 0x66, 77), "down": (0x28, 0x62, 80)}  # (VK, numpad VK, scan)
+BG_ARROW_STYLES = {
+    # name: (use numpad VK, set extended bit, SendMessage instead of PostMessage)
+    "post_ext": (False, True, False),
+    "post_noext": (False, False, False),
+    "post_numpad": (True, False, False),
+    "send_ext": (False, True, True),
+    "send_noext": (False, False, True),
+}
+BG_ARROW_REPEAT = 0.033  # real keyboards auto-repeat key-down ~30x/s while held
+
+
 class InputHandler:
     def __init__(self):
         self.method = "sendinput"
         self.hwnd: Optional[int] = None
         self.cdp_port = 9222
         self._cdp_client: Optional[CDPInputClient] = None
+        self.bg_arrow_style = "post_ext"
+        self.bg_fake_active = False
+        self._arrow_threads = {}  # key -> stop Event while a background arrow is held
 
     def _scan(self, key: str):
         return SCAN_MAP.get(key.lower().strip())
@@ -166,6 +185,12 @@ class InputHandler:
             self._cdp().key_event(key, True, hint)
             return
 
+        if self.method == "postmessage" and self.hwnd and key.lower().strip() in ARROW_KEYS:
+            self.key_down(key)
+            time.sleep(hold)
+            self.key_up(key)
+            return
+
         entry = self._scan(key)
         if entry is None:
             return
@@ -186,6 +211,10 @@ class InputHandler:
             self._cdp().key_event(key, False, self._cdp_title_hint())
             return
 
+        if self.method == "postmessage" and self.hwnd and key.lower().strip() in ARROW_KEYS:
+            self._bg_arrow_down(key.lower().strip())
+            return
+
         entry = self._scan(key)
         if entry is None:
             return
@@ -200,6 +229,11 @@ class InputHandler:
     def key_up(self, key: str):
         if self.method == "cdp":
             self._cdp().key_event(key, True, self._cdp_title_hint())
+            return
+
+        k = key.lower().strip()
+        if k in self._arrow_threads or (self.method == "postmessage" and self.hwnd and k in ARROW_KEYS):
+            self._bg_arrow_up(k)
             return
 
         entry = self._scan(key)
@@ -238,6 +272,54 @@ class InputHandler:
         self.click_at(x, y)
         time.sleep(0.1)
         _send_mouse(0, 0, -WHEEL_DELTA * notches, MOUSEEVENTF_WHEEL)
+
+    def _bg_arrow_msg(self, key: str, key_up: bool, repeat: bool = False):
+        vk, numpad_vk, scan = ARROW_KEYS[key]
+        use_numpad, ext, use_send = BG_ARROW_STYLES.get(self.bg_arrow_style, BG_ARROW_STYLES["post_ext"])
+        lparam = _make_lparam(scan, ext, key_up)
+        if repeat:
+            lparam |= 0x40000000  # "was already down" bit, as in real auto-repeat
+        msg = win32con.WM_KEYUP if key_up else win32con.WM_KEYDOWN
+        wparam = numpad_vk if use_numpad else vk
+        try:
+            if use_send:
+                win32gui.SendMessageTimeout(self.hwnd, msg, wparam, lparam, win32con.SMTO_ABORTIFHUNG, 100)
+            else:
+                win32api.PostMessage(self.hwnd, msg, wparam, lparam)
+        except Exception:
+            pass
+
+    def _fake_activate(self):
+        """Tell the game its window is active without changing real focus -
+        some games ignore movement keys while they think they're inactive."""
+        try:
+            win32api.PostMessage(self.hwnd, win32con.WM_ACTIVATEAPP, 1, 0)
+            win32api.PostMessage(self.hwnd, win32con.WM_ACTIVATE, win32con.WA_ACTIVE, 0)
+            win32api.PostMessage(self.hwnd, win32con.WM_SETFOCUS, 0, 0)
+        except Exception:
+            pass
+
+    def _bg_arrow_down(self, key: str):
+        if key in self._arrow_threads:
+            return  # already held; the repeat thread keeps it going
+        if self.bg_fake_active:
+            self._fake_activate()
+        self._bg_arrow_msg(key, False)
+        stop = threading.Event()
+        self._arrow_threads[key] = stop
+
+        def _repeat():
+            while not stop.wait(BG_ARROW_REPEAT):
+                self._bg_arrow_msg(key, False, repeat=True)
+
+        threading.Thread(target=_repeat, daemon=True).start()
+
+    def _bg_arrow_up(self, key: str):
+        stop = self._arrow_threads.pop(key, None)
+        if stop is not None:
+            stop.set()
+        if self.hwnd:
+            self._bg_arrow_msg(key, True)
 
     def _pm_send(self, scan: int, extended: bool, key_up: bool):
         vk = _vk_from_scan(scan)

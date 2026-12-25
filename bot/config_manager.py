@@ -50,6 +50,8 @@ DEFAULT_CONFIG = {
     "patrol_right_x": None,
     "patrol_keys": "space,a,c",
     "patrol_key_delay": 0.2,
+    "bg_arrow_style": "post_ext",  # background-mode arrow message form, see input_handler.BG_ARROW_STYLES
+    "bg_fake_active": False,  # also post WM_ACTIVATE etc. so the game thinks it's focused
     "input_method": "sendinput",
     "check_interval": 0.5,
     "gm_alarm_enabled": True,
