@@ -50,7 +50,6 @@ DEFAULT_CONFIG = {
     "patrol_right_x": None,
     "patrol_keys": "space,a,c",
     "patrol_key_delay": 0.2,
-    "bg_arrow_mode": "real",  # Background arrows: "post" / "keystate" / "real", see input_handler
     "input_method": "sendinput",
     "check_interval": 0.5,
     "gm_alarm_enabled": True,

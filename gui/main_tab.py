@@ -144,21 +144,7 @@ class MainTab(ttk.Frame):
         self._patrol_delay.bind("<FocusOut>", lambda e: self._save_float("patrol_key_delay", self._patrol_delay.get()))
         tk.Label(patrol_keys_row, text="s between keys", fg="gray").pack(side="left", padx=(2, 0))
         tk.Label(macro_frame, text="Longer wait after one key: add :seconds, e.g. space,a,c:0.8",
-                 fg="gray").pack(anchor="w", padx=5, pady=(0, 2))
-
-        # TEST: which Background arrow method the game accepts without leaking.
-        arrow_row = tk.Frame(macro_frame)
-        arrow_row.pack(fill="x", padx=5, pady=(0, 5))
-        tk.Label(arrow_row, text="Background arrows (test):").pack(side="left", padx=(0, 3))
-        self._arrow_mode_by_label = {label: key for key, label in self.BG_ARROW_LABELS}
-        current = dict(self.BG_ARROW_LABELS).get(data.get("bg_arrow_mode", "real"), self.BG_ARROW_LABELS[2][1])
-        self._arrow_mode_var = tk.StringVar(value=current)
-        cb = ttk.Combobox(arrow_row, textvariable=self._arrow_mode_var, state="readonly", width=24,
-                          values=[label for _, label in self.BG_ARROW_LABELS])
-        cb.pack(side="left")
-        cb.bind("<<ComboboxSelected>>", lambda e: self._save_arrow_mode())
-        self._btn_test_arrows = tk.Button(arrow_row, text="Test", command=self._test_arrows)
-        self._btn_test_arrows.pack(side="left", padx=(6, 0))
+                 fg="gray").pack(anchor="w", padx=5, pady=(0, 5))
 
         # ---- Repositioning ----
         repo_frame = tk.LabelFrame(self, text="Repositioning")
@@ -350,53 +336,6 @@ class MainTab(ttk.Frame):
         rec.start()
         self._btn_record.config(text="Stop Recording (F7)")
         self._lbl_macro.config(text="Recording... press F7 to stop", fg="red")
-
-    BG_ARROW_LABELS = [
-        ("post", "1 + Fake active (no leak)"),
-        ("keystate", "8 + Fake active (no leak)"),
-        ("real", "9 + Fake active (leaks)"),
-    ]
-
-    def _save_arrow_mode(self):
-        mode = self._arrow_mode_by_label.get(self._arrow_mode_var.get(), "real")
-        self.config.set("bg_arrow_mode", mode)
-        self.config.save()
-        self.engine.inp.bg_arrow_mode = mode
-
-    def _test_arrows(self):
-        """Hold Left 1.5 s then Right 1.5 s with the chosen Background arrow
-        method, without focusing the game."""
-        if self.engine.status.running:
-            messagebox.showinfo("Test arrows", "Stop the bot first.")
-            return
-        hwnd = self.engine.window.get_target()
-        if not hwnd:
-            messagebox.showwarning("Test arrows", "Select the game window first.")
-            return
-        import threading
-        from bot.input_handler import InputHandler
-        self._save_arrow_mode()
-        inp = InputHandler()
-        inp.method = "postmessage"
-        inp.hwnd = hwnd
-        inp.bg_real_arrows = True
-        inp.bg_arrow_mode = self.config.data["bg_arrow_mode"]
-        left = self.config.data.get("facing_l_key", "left")
-        right = self.config.data.get("facing_r_key", "right")
-        self._btn_test_arrows.config(state="disabled", text="Testing...")
-
-        def run():
-            import time
-            try:
-                for key in (left, right):
-                    inp.key_down(key)
-                    time.sleep(1.5)
-                    inp.key_up(key)
-                    time.sleep(0.3)
-            finally:
-                self.after(0, lambda: self._btn_test_arrows.config(state="normal", text="Test"))
-
-        threading.Thread(target=run, daemon=True).start()
 
     def _patrol_x_entry(self, parent, label: str, key: str) -> tk.Entry:
         tk.Label(parent, text=label).pack(side="left", padx=(0, 3))
