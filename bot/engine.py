@@ -154,6 +154,7 @@ class BotEngine:
         capture_mode = cfg.get("capture_mode", "normal")
         self.inp.method = {"background": "postmessage", "browser": "cdp"}.get(capture_mode, cfg["input_method"])
         self.inp.cdp_port = cfg.get("cdp_port", 9222)
+        self.window.background_capture = capture_mode == "background"
         if self.window.get_target():
             self.inp.hwnd = self.window.get_target()
 
@@ -833,6 +834,13 @@ class BotEngine:
                         self.status.state = "Buffing"
                         self.patrol.release()
                         self.timed.check_and_execute()
+                        continue
+                    if char_x is None and self.window.background_capture and self.window.is_minimized():
+                        # The minimap can't be read while minimized - don't
+                        # walk blind; wait for the window to be restored.
+                        self.patrol.release()
+                        self.status.state = "Patrol paused: game minimized (restore it; it can stay behind other windows)"
+                        time.sleep(0.5)
                         continue
                     if cfg.get("capture_mode", "normal") == "normal":
                         self.timed._focus_game()
