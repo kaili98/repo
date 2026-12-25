@@ -1,6 +1,5 @@
 import ctypes
 from ctypes import wintypes as wt
-import threading
 import time
 from typing import Optional
 import win32api
@@ -134,52 +133,7 @@ def _make_lparam(scan: int, extended: bool, key_up: bool) -> int:
         lparam |= 0xC0000000
     return lparam
 
-# Background (PostMessage) arrow keys: games differ in which form of the
-# arrow message they accept while not focused, so the form is selectable.
-ARROW_KEYS = {"left": (0x25, 0x64, 75), "up": (0x26, 0x68, 72),
-              "right": (0x27, 0x66, 77), "down": (0x28, 0x62, 80)}  # (VK, numpad VK, scan)
-BG_ARROW_STYLES = {
-    # numpad: numpad VK instead of the arrow VK; ext: extended-key bit;
-    # via: "post" (PostMessage to window), "send" (SendMessage),
-    #      "thread" (PostThreadMessage to the window's thread);
-    # noscan: leave the scan code out of lParam;
-    # keystate: also mark the key held in the game thread's GetKeyState
-    #           table for as long as it's held.
-    "post_ext": dict(numpad=False, ext=True, via="post"),
-    "post_noext": dict(numpad=False, ext=False, via="post"),
-    "post_numpad": dict(numpad=True, ext=False, via="post"),
-    "send_ext": dict(numpad=False, ext=True, via="send"),
-    "send_noext": dict(numpad=False, ext=False, via="send"),
-    "thread_ext": dict(numpad=False, ext=True, via="thread"),
-    "post_noscan": dict(numpad=False, ext=False, via="post", noscan=True),
-    "keystate": dict(numpad=False, ext=True, via="post", keystate=True),
-    # Real system-level key press (SendInput), without focusing the game.
-    # Works for games that read the physical keyboard (DirectInput /
-    # GetAsyncKeyState) even while in the background - but the arrow also
-    # reaches whatever window is in front.
-    "sendinput": dict(numpad=False, ext=True, via="sendinput"),
-}
-
-_u32 = ctypes.windll.user32
-_u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.c_void_p]
-_u32.GetWindowThreadProcessId.restype = wt.DWORD
-_u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
-_u32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
-
-
-def _set_key_state(vk: int, down: bool) -> None:
-    state = (ctypes.c_ubyte * 256)()
-    if _u32.GetKeyboardState(state):
-        state[vk] = 0x80 if down else 0
-        _u32.SetKeyboardState(state)
-
-
-def _window_thread(hwnd: int) -> int:
-    try:
-        return _u32.GetWindowThreadProcessId(hwnd, None)
-    except Exception:
-        return 0
-BG_ARROW_REPEAT = 0.033  # real keyboards auto-repeat key-down ~30x/s while held
+ARROW_KEYS = {"left", "right", "up", "down"}
 
 
 class InputHandler:
@@ -188,10 +142,13 @@ class InputHandler:
         self.hwnd: Optional[int] = None
         self.cdp_port = 9222
         self._cdp_client: Optional[CDPInputClient] = None
-        self.bg_arrow_style = "post_ext"
-        self.bg_fake_active = False
-        self._arrow_threads = {}  # key -> stop Event while a background arrow is held
-        self._si_held = set()  # arrows held via real SendInput (type 9) - must be released the same way
+        # Patrol in Background mode: this game only walks on real key
+        # presses and only while it thinks it's active, so arrows are sent
+        # as real SendInput presses after telling the game it's active
+        # (WM_ACTIVATE etc.) - the game is never actually focused. The arrow
+        # also reaches whatever window is in front while held.
+        self.bg_real_arrows = False
+        self._real_held = set()  # arrows held this way; always released the same way
 
     def _scan(self, key: str):
         return SCAN_MAP.get(key.lower().strip())
@@ -219,7 +176,7 @@ class InputHandler:
             self._cdp().key_event(key, True, hint)
             return
 
-        if self.method == "postmessage" and self.hwnd and key.lower().strip() in ARROW_KEYS:
+        if self._use_real_arrow(key):
             self.key_down(key)
             time.sleep(hold)
             self.key_up(key)
@@ -245,8 +202,13 @@ class InputHandler:
             self._cdp().key_event(key, False, self._cdp_title_hint())
             return
 
-        if self.method == "postmessage" and self.hwnd and key.lower().strip() in ARROW_KEYS:
-            self._bg_arrow_down(key.lower().strip())
+        if self._use_real_arrow(key):
+            k = key.lower().strip()
+            if k not in self._real_held:  # already held: a real key stays down
+                self._fake_activate()
+                scan, ext = self._scan(k)
+                _send(scan, ext, False)
+                self._real_held.add(k)
             return
 
         entry = self._scan(key)
@@ -266,8 +228,10 @@ class InputHandler:
             return
 
         k = key.lower().strip()
-        if k in self._arrow_threads or (self.method == "postmessage" and self.hwnd and k in ARROW_KEYS):
-            self._bg_arrow_up(k)
+        if k in self._real_held:
+            self._real_held.discard(k)
+            scan, ext = self._scan(k)
+            _send(scan, ext, True)
             return
 
         entry = self._scan(key)
@@ -307,95 +271,18 @@ class InputHandler:
         time.sleep(0.1)
         _send_mouse(0, 0, -WHEEL_DELTA * notches, MOUSEEVENTF_WHEEL)
 
-    def _bg_arrow_msg(self, key: str, key_up: bool, repeat: bool = False):
-        vk, numpad_vk, scan = ARROW_KEYS[key]
-        st = self._bg_style()
-        lparam = _make_lparam(0 if st.get("noscan") else scan, st["ext"], key_up)
-        if repeat:
-            lparam |= 0x40000000  # "was already down" bit, as in real auto-repeat
-        msg = win32con.WM_KEYUP if key_up else win32con.WM_KEYDOWN
-        wparam = numpad_vk if st["numpad"] else vk
-        try:
-            if st["via"] == "send":
-                win32gui.SendMessageTimeout(self.hwnd, msg, wparam, lparam, win32con.SMTO_ABORTIFHUNG, 100)
-            elif st["via"] == "thread":
-                tid = _window_thread(self.hwnd)
-                if tid:
-                    _u32.PostThreadMessageW(tid, msg, wparam, lparam)
-            else:
-                win32api.PostMessage(self.hwnd, msg, wparam, lparam)
-        except Exception:
-            pass
-
-    def _bg_style(self) -> dict:
-        return BG_ARROW_STYLES.get(self.bg_arrow_style, BG_ARROW_STYLES["post_ext"])
+    def _use_real_arrow(self, key: str) -> bool:
+        return self.bg_real_arrows and self.method == "postmessage" and bool(self.hwnd) \
+            and key.lower().strip() in ARROW_KEYS
 
     def _fake_activate(self):
-        """Tell the game its window is active without changing real focus -
-        some games ignore movement keys while they think they're inactive."""
+        """Tell the game its window is active without changing real focus."""
         try:
             win32api.PostMessage(self.hwnd, win32con.WM_ACTIVATEAPP, 1, 0)
             win32api.PostMessage(self.hwnd, win32con.WM_ACTIVATE, win32con.WA_ACTIVE, 0)
             win32api.PostMessage(self.hwnd, win32con.WM_SETFOCUS, 0, 0)
         except Exception:
             pass
-
-    def _bg_arrow_down(self, key: str):
-        if key in self._arrow_threads:
-            return  # already held; the repeat thread keeps it going
-        if self.bg_fake_active:
-            self._fake_activate()
-        if self._bg_style()["via"] == "sendinput":
-            # One real key-down, held until key_up (no repeat stream - that
-            # would also spam the arrow into the window in front).
-            _send(ARROW_KEYS[key][2], True, False)
-            self._si_held.add(key)
-            self._arrow_threads[key] = threading.Event()
-            return
-        self._bg_arrow_msg(key, False)
-        stop = threading.Event()
-        self._arrow_threads[key] = stop
-
-        use_keystate = bool(self._bg_style().get("keystate"))
-        hwnd = self.hwnd
-
-        def _repeat():
-            # For "keystate" this thread stays attached to the game's input
-            # for the whole hold, so the shared GetKeyState table says the
-            # arrow is down; re-asserted every tick in case the game's own
-            # message handling resets it. Attach/detach happen on this thread.
-            attached = False
-            game_tid = my_tid = 0
-            if use_keystate:
-                game_tid = _window_thread(hwnd)
-                my_tid = ctypes.windll.kernel32.GetCurrentThreadId()
-                attached = bool(game_tid and game_tid != my_tid
-                                and _u32.AttachThreadInput(my_tid, game_tid, True))
-            vk = ARROW_KEYS[key][0]
-            try:
-                while True:
-                    if attached:
-                        _set_key_state(vk, True)
-                    if stop.wait(BG_ARROW_REPEAT):
-                        break
-                    self._bg_arrow_msg(key, False, repeat=True)
-            finally:
-                if attached:
-                    _set_key_state(vk, False)
-                    _u32.AttachThreadInput(my_tid, game_tid, False)
-
-        threading.Thread(target=_repeat, daemon=True).start()
-
-    def _bg_arrow_up(self, key: str):
-        stop = self._arrow_threads.pop(key, None)
-        if stop is not None:
-            stop.set()
-        if key in self._si_held:
-            self._si_held.discard(key)
-            _send(ARROW_KEYS[key][2], True, True)
-            return
-        if self.hwnd:
-            self._bg_arrow_msg(key, True)
 
     def _pm_send(self, scan: int, extended: bool, key_up: bool):
         vk = _vk_from_scan(scan)

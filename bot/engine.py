@@ -154,8 +154,6 @@ class BotEngine:
         capture_mode = cfg.get("capture_mode", "normal")
         self.inp.method = {"background": "postmessage", "browser": "cdp"}.get(capture_mode, cfg["input_method"])
         self.inp.cdp_port = cfg.get("cdp_port", 9222)
-        self.inp.bg_arrow_style = cfg.get("bg_arrow_style", "post_ext")
-        self.inp.bg_fake_active = cfg.get("bg_fake_active", False)
         self.window.background_capture = capture_mode == "background"
         if self.window.get_target():
             self.inp.hwnd = self.window.get_target()
@@ -823,6 +821,9 @@ class BotEngine:
                     time.sleep(0.2)
                     continue
 
+                # Real arrow presses only while Patrol runs in Background mode.
+                self.inp.bg_real_arrows = bool(cfg.get("patrol_enabled")) and self.patrol.ready() \
+                    and cfg.get("capture_mode", "normal") == "background"
                 char_x = self.detector.detect_char_x()
                 self.status.char_x = char_x
                 self.status.facing = self.repositioner.current_facing
@@ -951,6 +952,7 @@ class BotEngine:
             self._release_attack_key()
             self.macro.stop()
             self.patrol.release()
+            self.inp.bg_real_arrows = False
             self.alarm.stop()
             if not self.status.state.startswith("Error"):
                 self.status.state = "Stopped"
