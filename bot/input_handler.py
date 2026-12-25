@@ -153,6 +153,11 @@ BG_ARROW_STYLES = {
     "thread_ext": dict(numpad=False, ext=True, via="thread"),
     "post_noscan": dict(numpad=False, ext=False, via="post", noscan=True),
     "keystate": dict(numpad=False, ext=True, via="post", keystate=True),
+    # Real system-level key press (SendInput), without focusing the game.
+    # Works for games that read the physical keyboard (DirectInput /
+    # GetAsyncKeyState) even while in the background - but the arrow also
+    # reaches whatever window is in front.
+    "sendinput": dict(numpad=False, ext=True, via="sendinput"),
 }
 
 _u32 = ctypes.windll.user32
@@ -186,6 +191,7 @@ class InputHandler:
         self.bg_arrow_style = "post_ext"
         self.bg_fake_active = False
         self._arrow_threads = {}  # key -> stop Event while a background arrow is held
+        self._si_held = set()  # arrows held via real SendInput (type 9) - must be released the same way
 
     def _scan(self, key: str):
         return SCAN_MAP.get(key.lower().strip())
@@ -339,6 +345,13 @@ class InputHandler:
             return  # already held; the repeat thread keeps it going
         if self.bg_fake_active:
             self._fake_activate()
+        if self._bg_style()["via"] == "sendinput":
+            # One real key-down, held until key_up (no repeat stream - that
+            # would also spam the arrow into the window in front).
+            _send(ARROW_KEYS[key][2], True, False)
+            self._si_held.add(key)
+            self._arrow_threads[key] = threading.Event()
+            return
         self._bg_arrow_msg(key, False)
         stop = threading.Event()
         self._arrow_threads[key] = stop
@@ -377,6 +390,10 @@ class InputHandler:
         stop = self._arrow_threads.pop(key, None)
         if stop is not None:
             stop.set()
+        if key in self._si_held:
+            self._si_held.discard(key)
+            _send(ARROW_KEYS[key][2], True, True)
+            return
         if self.hwnd:
             self._bg_arrow_msg(key, True)
 

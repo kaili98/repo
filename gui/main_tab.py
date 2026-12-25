@@ -363,6 +363,7 @@ class MainTab(ttk.Frame):
         ("thread_ext", "6: Thread message"),
         ("post_noscan", "7: Key code only"),
         ("keystate", "8: Held key state"),
+        ("sendinput", "9: Real key press"),
     ]
 
     def _save_arrow_settings(self):
