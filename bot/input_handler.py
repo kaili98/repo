@@ -1,5 +1,6 @@
 import ctypes
 from ctypes import wintypes as wt
+import threading
 import time
 from typing import Optional
 import win32api
@@ -134,6 +135,25 @@ def _make_lparam(scan: int, extended: bool, key_up: bool) -> int:
     return lparam
 
 ARROW_KEYS = {"left", "right", "up", "down"}
+# Background arrow modes (all send the fake "window active" messages first):
+#   "post"     - WM_KEYDOWN posted to the game window, auto-repeated while held
+#   "keystate" - as "post", plus the arrow marked held in the game thread's
+#                GetKeyState table while held
+#   "real"     - real SendInput press (also reaches the window in front)
+BG_ARROW_MODES = ("post", "keystate", "real")
+BG_REPEAT = 0.033  # ~30/s, like a real keyboard's auto-repeat
+
+_u32 = ctypes.windll.user32
+_u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.c_void_p]
+_u32.GetWindowThreadProcessId.restype = wt.DWORD
+_u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+
+
+def _set_key_state(vk: int, down: bool) -> None:
+    state = (ctypes.c_ubyte * 256)()
+    if _u32.GetKeyboardState(state):
+        state[vk] = 0x80 if down else 0
+        _u32.SetKeyboardState(state)
 
 
 class InputHandler:
@@ -148,7 +168,9 @@ class InputHandler:
         # (WM_ACTIVATE etc.) - the game is never actually focused. The arrow
         # also reaches whatever window is in front while held.
         self.bg_real_arrows = False
-        self._real_held = set()  # arrows held this way; always released the same way
+        self.bg_arrow_mode = "real"  # see BG_ARROW_MODES
+        self._real_held = set()  # arrows held via SendInput; always released the same way
+        self._msg_held = {}  # arrow -> stop Event for "post"/"keystate" holds
 
     def _scan(self, key: str):
         return SCAN_MAP.get(key.lower().strip())
@@ -204,9 +226,13 @@ class InputHandler:
 
         if self._use_real_arrow(key):
             k = key.lower().strip()
-            if k not in self._real_held:  # already held: a real key stays down
-                self._fake_activate()
-                scan, ext = self._scan(k)
+            if k in self._real_held or k in self._msg_held:
+                return  # already held
+            self._fake_activate()
+            scan, ext = self._scan(k)
+            if self.bg_arrow_mode in ("post", "keystate"):
+                self._start_msg_hold(k, scan, ext, self.bg_arrow_mode == "keystate")
+            else:
                 _send(scan, ext, False)
                 self._real_held.add(k)
             return
@@ -232,6 +258,12 @@ class InputHandler:
             self._real_held.discard(k)
             scan, ext = self._scan(k)
             _send(scan, ext, True)
+            return
+        if k in self._msg_held:
+            self._msg_held.pop(k).set()
+            scan, ext = self._scan(k)
+            if self.hwnd:
+                self._pm_send(scan, ext, True)
             return
 
         entry = self._scan(key)
@@ -274,6 +306,46 @@ class InputHandler:
     def _use_real_arrow(self, key: str) -> bool:
         return self.bg_real_arrows and self.method == "postmessage" and bool(self.hwnd) \
             and key.lower().strip() in ARROW_KEYS
+
+    def _start_msg_hold(self, key: str, scan: int, ext: bool, keystate: bool):
+        """Post the arrow's key-down, then keep re-posting it (auto-repeat
+        bit set) until key_up. With keystate, this thread also stays attached
+        to the game's input thread so GetKeyState reports the arrow held."""
+        hwnd = self.hwnd
+        vk = _vk_from_scan(scan)
+        stop = threading.Event()
+        self._msg_held[key] = stop
+        self._pm_send(scan, ext, False)
+
+        def run():
+            attached = False
+            game_tid = my_tid = 0
+            if keystate:
+                game_tid = _u32.GetWindowThreadProcessId(hwnd, None)
+                my_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+                attached = bool(game_tid and game_tid != my_tid
+                                and _u32.AttachThreadInput(my_tid, game_tid, True))
+            n = 0
+            try:
+                while True:
+                    if attached:
+                        _set_key_state(vk, True)
+                    if stop.wait(BG_REPEAT):
+                        break
+                    n += 1
+                    if n % 15 == 0:
+                        self._fake_activate()
+                    lparam = _make_lparam(scan, ext, False) | 0x40000000
+                    try:
+                        win32api.PostMessage(hwnd, win32con.WM_KEYDOWN, vk, lparam)
+                    except Exception:
+                        pass
+            finally:
+                if attached:
+                    _set_key_state(vk, False)
+                    _u32.AttachThreadInput(my_tid, game_tid, False)
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _fake_activate(self):
         """Tell the game its window is active without changing real focus."""

@@ -154,6 +154,7 @@ class BotEngine:
         capture_mode = cfg.get("capture_mode", "normal")
         self.inp.method = {"background": "postmessage", "browser": "cdp"}.get(capture_mode, cfg["input_method"])
         self.inp.cdp_port = cfg.get("cdp_port", 9222)
+        self.inp.bg_arrow_mode = cfg.get("bg_arrow_mode", "real")
         self.window.background_capture = capture_mode == "background"
         if self.window.get_target():
             self.inp.hwnd = self.window.get_target()
@@ -252,7 +253,7 @@ class BotEngine:
     def idle_countdown(self) -> Optional[float]:
         """Seconds until the next idle move fires, or None if disabled."""
         cfg = self.config.data
-        if not cfg.get("idle_move_enabled") or cfg.get("capture_mode", "normal") != "normal":
+        if not cfg.get("idle_move_enabled") or cfg.get("capture_mode", "normal") not in ("normal", "background"):
             return None
         if cfg.get("macro_enabled") and self.macro.has_macro():
             return None
@@ -821,9 +822,11 @@ class BotEngine:
                     time.sleep(0.2)
                     continue
 
-                # Real arrow presses only while Patrol runs in Background mode.
-                self.inp.bg_real_arrows = bool(cfg.get("patrol_enabled")) and self.patrol.ready() \
-                    and cfg.get("capture_mode", "normal") == "background"
+                # Background mode: arrows for Patrol / Repositioning / Idle move
+                # are sent as real presses (the game ignores posted arrows for walking).
+                self.inp.bg_real_arrows = cfg.get("capture_mode", "normal") == "background" and (
+                    (bool(cfg.get("patrol_enabled")) and self.patrol.ready())
+                    or bool(cfg.get("reposition_enabled")) or bool(cfg.get("idle_move_enabled")))
                 char_x = self.detector.detect_char_x()
                 self.status.char_x = char_x
                 self.status.facing = self.repositioner.current_facing
@@ -869,7 +872,7 @@ class BotEngine:
                     time.sleep(min(max(wait, 0.0), tick))
                     continue
 
-                if cfg["idle_move_enabled"] and cfg.get("capture_mode", "normal") == "normal":
+                if cfg["idle_move_enabled"] and cfg.get("capture_mode", "normal") in ("normal", "background"):
                     now = time.time()
                     if char_x is not None:
                         if self._idle_baseline_x is None or abs(char_x - self._idle_baseline_x) >= 1:
@@ -908,7 +911,7 @@ class BotEngine:
                     self.timed.check_and_execute()
                     continue
 
-                if cfg.get("capture_mode", "normal") == "normal":
+                if cfg.get("capture_mode", "normal") in ("normal", "background"):
                     direction = self.repositioner.check_direction()
                     if direction and not self.repositioner.is_repositioning:
                         self.status.state = f"Repositioning {direction}"
