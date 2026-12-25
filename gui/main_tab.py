@@ -360,6 +360,9 @@ class MainTab(ttk.Frame):
         ("post_numpad", "3: Post, numpad code"),
         ("send_ext", "4: Send + extended"),
         ("send_noext", "5: Send, no extended"),
+        ("thread_ext", "6: Thread message"),
+        ("post_noscan", "7: Key code only"),
+        ("keystate", "8: Held key state"),
     ]
 
     def _save_arrow_settings(self):

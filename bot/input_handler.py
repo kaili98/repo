@@ -139,13 +139,41 @@ def _make_lparam(scan: int, extended: bool, key_up: bool) -> int:
 ARROW_KEYS = {"left": (0x25, 0x64, 75), "up": (0x26, 0x68, 72),
               "right": (0x27, 0x66, 77), "down": (0x28, 0x62, 80)}  # (VK, numpad VK, scan)
 BG_ARROW_STYLES = {
-    # name: (use numpad VK, set extended bit, SendMessage instead of PostMessage)
-    "post_ext": (False, True, False),
-    "post_noext": (False, False, False),
-    "post_numpad": (True, False, False),
-    "send_ext": (False, True, True),
-    "send_noext": (False, False, True),
+    # numpad: numpad VK instead of the arrow VK; ext: extended-key bit;
+    # via: "post" (PostMessage to window), "send" (SendMessage),
+    #      "thread" (PostThreadMessage to the window's thread);
+    # noscan: leave the scan code out of lParam;
+    # keystate: also mark the key held in the game thread's GetKeyState
+    #           table for as long as it's held.
+    "post_ext": dict(numpad=False, ext=True, via="post"),
+    "post_noext": dict(numpad=False, ext=False, via="post"),
+    "post_numpad": dict(numpad=True, ext=False, via="post"),
+    "send_ext": dict(numpad=False, ext=True, via="send"),
+    "send_noext": dict(numpad=False, ext=False, via="send"),
+    "thread_ext": dict(numpad=False, ext=True, via="thread"),
+    "post_noscan": dict(numpad=False, ext=False, via="post", noscan=True),
+    "keystate": dict(numpad=False, ext=True, via="post", keystate=True),
 }
+
+_u32 = ctypes.windll.user32
+_u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.c_void_p]
+_u32.GetWindowThreadProcessId.restype = wt.DWORD
+_u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+_u32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
+
+
+def _set_key_state(vk: int, down: bool) -> None:
+    state = (ctypes.c_ubyte * 256)()
+    if _u32.GetKeyboardState(state):
+        state[vk] = 0x80 if down else 0
+        _u32.SetKeyboardState(state)
+
+
+def _window_thread(hwnd: int) -> int:
+    try:
+        return _u32.GetWindowThreadProcessId(hwnd, None)
+    except Exception:
+        return 0
 BG_ARROW_REPEAT = 0.033  # real keyboards auto-repeat key-down ~30x/s while held
 
 
@@ -275,19 +303,26 @@ class InputHandler:
 
     def _bg_arrow_msg(self, key: str, key_up: bool, repeat: bool = False):
         vk, numpad_vk, scan = ARROW_KEYS[key]
-        use_numpad, ext, use_send = BG_ARROW_STYLES.get(self.bg_arrow_style, BG_ARROW_STYLES["post_ext"])
-        lparam = _make_lparam(scan, ext, key_up)
+        st = self._bg_style()
+        lparam = _make_lparam(0 if st.get("noscan") else scan, st["ext"], key_up)
         if repeat:
             lparam |= 0x40000000  # "was already down" bit, as in real auto-repeat
         msg = win32con.WM_KEYUP if key_up else win32con.WM_KEYDOWN
-        wparam = numpad_vk if use_numpad else vk
+        wparam = numpad_vk if st["numpad"] else vk
         try:
-            if use_send:
+            if st["via"] == "send":
                 win32gui.SendMessageTimeout(self.hwnd, msg, wparam, lparam, win32con.SMTO_ABORTIFHUNG, 100)
+            elif st["via"] == "thread":
+                tid = _window_thread(self.hwnd)
+                if tid:
+                    _u32.PostThreadMessageW(tid, msg, wparam, lparam)
             else:
                 win32api.PostMessage(self.hwnd, msg, wparam, lparam)
         except Exception:
             pass
+
+    def _bg_style(self) -> dict:
+        return BG_ARROW_STYLES.get(self.bg_arrow_style, BG_ARROW_STYLES["post_ext"])
 
     def _fake_activate(self):
         """Tell the game its window is active without changing real focus -
@@ -308,9 +343,33 @@ class InputHandler:
         stop = threading.Event()
         self._arrow_threads[key] = stop
 
+        use_keystate = bool(self._bg_style().get("keystate"))
+        hwnd = self.hwnd
+
         def _repeat():
-            while not stop.wait(BG_ARROW_REPEAT):
-                self._bg_arrow_msg(key, False, repeat=True)
+            # For "keystate" this thread stays attached to the game's input
+            # for the whole hold, so the shared GetKeyState table says the
+            # arrow is down; re-asserted every tick in case the game's own
+            # message handling resets it. Attach/detach happen on this thread.
+            attached = False
+            game_tid = my_tid = 0
+            if use_keystate:
+                game_tid = _window_thread(hwnd)
+                my_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+                attached = bool(game_tid and game_tid != my_tid
+                                and _u32.AttachThreadInput(my_tid, game_tid, True))
+            vk = ARROW_KEYS[key][0]
+            try:
+                while True:
+                    if attached:
+                        _set_key_state(vk, True)
+                    if stop.wait(BG_ARROW_REPEAT):
+                        break
+                    self._bg_arrow_msg(key, False, repeat=True)
+            finally:
+                if attached:
+                    _set_key_state(vk, False)
+                    _u32.AttachThreadInput(my_tid, game_tid, False)
 
         threading.Thread(target=_repeat, daemon=True).start()
 
