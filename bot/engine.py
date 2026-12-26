@@ -23,6 +23,7 @@ from bot.telegram_notifier import TelegramNotifier
 from bot.lie_detector import LieDetectorFlow
 from bot.macro import MacroPlayer, MacroRecorder
 from bot.patrol import PatrolRunner
+from bot.reactor_solver import ReactorSolver
 
 GM_CHECK_INTERVAL = 0.5          # cadence while nothing is detected - kept fast so a fresh
                                   # LD dialog gets caught quickly from a cold (idle) state
@@ -103,6 +104,10 @@ class BotEngine:
         self.telegram.set_command_handler(self._handle_telegram_command)
         self.lie_detector = LieDetectorFlow(self.telegram, self.inp, self.timed._focus_game)
         self.status = Status()
+        self.reactor = ReactorSolver(self.inp, self._capture_full_game_frame)
+        self.reactor.focus = self.timed._focus_game
+        self.reactor.status = lambda text: setattr(self.status, "state", text)
+        self._reactor_tried = False  # one auto-solve run per BOT CHECK appearance
         self._thread = None
         self._detect_thread = None
         self._stop_event = threading.Event()
@@ -162,6 +167,12 @@ class BotEngine:
 
         if not self.status.running:
             self.macro.load(cfg.get("macro_events", []), cfg.get("macro_duration", 0.0))
+
+        rs = self.reactor
+        rs.attack_key = cfg.get("reactor_attack_key", "b") or "b"
+        rs.jump_key = cfg.get("reactor_jump_key", "space") or "space"
+        rs.left_key = cfg["facing_l_key"]
+        rs.right_key = cfg["facing_r_key"]
 
         p = self.patrol
         p.left_x = cfg.get("patrol_left_x")
@@ -268,6 +279,29 @@ class BotEngine:
             self.config.save()
             self.status.calib_x = x
         return x
+
+    def _run_reactor_solver(self, cfg):
+        """BOT CHECK reactor: follow the Rune arrow to the statue, hit it,
+        enter the arrow sequence. See bot/reactor_solver.py."""
+        self._release_attack_key()
+        self.macro.interrupt(time.time())
+        self.patrol.release()
+        prev = self.inp.bg_real_arrows
+        # Walking needs real arrow presses in Background mode (see input_handler).
+        self.inp.bg_real_arrows = cfg.get("capture_mode", "normal") == "background"
+        self.status.state = "Reactor: starting"
+        try:
+            ok = self.reactor.solve(lambda: self.status.gm_detected and not self._stop_event.is_set(),
+                                    timeout=110.0)
+        finally:
+            self.inp.bg_real_arrows = prev
+        pressed = " ".join({"left": "\u2190", "right": "\u2192", "up": "\u2191", "down": "\u2193"}[a]
+                           for a in self.reactor.arrows_pressed) or "none"
+        if cfg.get("telegram_alert_enabled"):
+            frame = self._capture_full_game_frame()
+            caption = (f"BOT CHECK reactor auto-solved. Arrows pressed: {pressed}" if ok else
+                       f"BOT CHECK reactor NOT solved - please check! Arrows pressed: {pressed}")
+            self.telegram.send_photo(frame, caption)
 
     def _capture_full_game_frame(self):
         rect = self.window.get_client_rect_screen()
@@ -807,6 +841,13 @@ class BotEngine:
                     self.macro.interrupt(time.time())
                     self.patrol.release()
                     time.sleep(0.5)
+                    continue
+
+                if not self.status.gm_detected:
+                    self._reactor_tried = False
+                elif cfg.get("reactor_solver_enabled") and not self._reactor_tried:
+                    self._reactor_tried = True
+                    self._run_reactor_solver(cfg)
                     continue
 
                 if self.status.gm_detected or self.lie_detector._awaiting:

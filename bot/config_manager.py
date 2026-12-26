@@ -50,6 +50,9 @@ DEFAULT_CONFIG = {
     "patrol_right_x": None,
     "patrol_keys": "space,a,c",
     "patrol_key_delay": 0.2,
+    "reactor_solver_enabled": False,  # auto-solve the BOT CHECK reactor, see bot/reactor_solver.py
+    "reactor_attack_key": "b",  # regular attack, to hit the reactor
+    "reactor_jump_key": "space",
     "input_method": "sendinput",
     "check_interval": 0.5,
     "gm_alarm_enabled": True,

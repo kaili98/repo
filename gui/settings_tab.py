@@ -60,6 +60,16 @@ class SettingsTab(ttk.Frame):
         tk.Label(map_frame, text="Snapshots the minimap's map name on start; stops the bot if it ever differs.",
                  fg="gray").pack(pady=(0, 5))
 
+        reactor_frame = tk.LabelFrame(self, text="BOT CHECK Reactor (auto-solve)")
+        reactor_frame.pack(fill="x", padx=5, pady=5)
+        self._reactor_var = tk.BooleanVar(value=cfg.get("reactor_solver_enabled", False))
+        tk.Checkbutton(reactor_frame, text="Walk to the reactor (follows the Rune arrow), hit it, press the arrows",
+                       variable=self._reactor_var,
+                       command=lambda: self._save_bool("reactor_solver_enabled", self._reactor_var.get())
+                       ).grid(row=0, column=0, columnspan=4, sticky="w", padx=5, pady=(3, 0))
+        row(reactor_frame, "Reactor attack key:", "reactor_attack_key", str, 1, 0)
+        row(reactor_frame, "Jump key:", "reactor_jump_key", str, 1, 2)
+
         alarm_frame = tk.LabelFrame(self, text="GM / Anti-Bot Alarm Sound")
         alarm_frame.pack(fill="x", padx=5, pady=5)
 
