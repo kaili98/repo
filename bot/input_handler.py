@@ -134,6 +134,7 @@ def _make_lparam(scan: int, extended: bool, key_up: bool) -> int:
     return lparam
 
 ARROW_KEYS = {"left", "right", "up", "down"}
+BG_ACTIVATE_DELAY = 0.1  # seconds between the fake "active" message and a real arrow press
 
 
 class InputHandler:
@@ -206,6 +207,11 @@ class InputHandler:
             k = key.lower().strip()
             if k not in self._real_held:  # already held: a real key stays down
                 self._fake_activate()
+                # Posted messages are handled asynchronously: give the game a
+                # moment to switch itself to "active" before the key goes down,
+                # so it sees the press happen (a short tap like Idle move's
+                # was otherwise missed).
+                time.sleep(BG_ACTIVATE_DELAY)
                 scan, ext = self._scan(k)
                 _send(scan, ext, False)
                 self._real_held.add(k)
