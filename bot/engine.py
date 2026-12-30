@@ -884,7 +884,7 @@ class BotEngine:
                         self.timed._focus_game()
                         r = self.repositioner
                         idle_key = r.facing_r_key if r.preferred_facing == "right" else r.facing_l_key
-                        self.inp.key_press(idle_key, 0.5)
+                        self.inp.key_press(idle_key, 0.6)
                         self._idle_baseline_x = None
                         self._idle_since = now
                         self._last_attack = time.time()

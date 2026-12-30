@@ -67,6 +67,7 @@ class Repositioner:
                 deadline = time.time() + REPOSITION_TIMEOUT
                 while time.time() < deadline:
                     time.sleep(POLL_INTERVAL)
+                    self.inp.keep_active()
                     if self.check_direction() is None:
                         break
 
