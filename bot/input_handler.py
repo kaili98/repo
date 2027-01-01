@@ -285,23 +285,15 @@ class InputHandler:
     def _fake_activate(self):
         """Tell the game its window is active without changing real focus.
 
-        Sent (not posted) so it jumps ahead of queued posted keys - with
-        background attacks being posted every few ticks, a posted activate
-        could sit behind them and arrive after the arrow was already released.
-        Falls back to posting if the game doesn't answer in time.
+        Must be posted: sending it directly (v1.3.5) broke Patrol's turning.
         """
         self._last_activate = time.time()
-        for msg, wp in ((win32con.WM_ACTIVATEAPP, 1),
-                        (win32con.WM_ACTIVATE, win32con.WA_ACTIVE),
-                        (win32con.WM_SETFOCUS, 0)):
-            try:
-                win32gui.SendMessageTimeout(self.hwnd, msg, wp, 0,
-                                            win32con.SMTO_ABORTIFHUNG, 200)
-            except Exception:
-                try:
-                    win32api.PostMessage(self.hwnd, msg, wp, 0)
-                except Exception:
-                    pass
+        try:
+            win32api.PostMessage(self.hwnd, win32con.WM_ACTIVATEAPP, 1, 0)
+            win32api.PostMessage(self.hwnd, win32con.WM_ACTIVATE, win32con.WA_ACTIVE, 0)
+            win32api.PostMessage(self.hwnd, win32con.WM_SETFOCUS, 0, 0)
+        except Exception:
+            pass
 
     def keep_active(self, every: float = 0.5):
         """While a real arrow is held, re-tell the game it's active now and then."""
